@@ -118,13 +118,18 @@ df = load_data()
 st.sidebar.header("Executive Controls")
 
 provinces = ["All"] + sorted(df["province"].unique().tolist())
-province = st.sidebar.selectbox("Select Province", provinces, index=provinces.index("Punjab") if "Punjab" in provinces else 0)
+province = st.sidebar.selectbox("Select Province", provinces, index=provinces.index("All"))
 
 min_date = df["date"].min().date()
 max_date = df["date"].max().date()
+
+# Default date range: Wave 4 peak (June 1 – June 30, 2021)
+default_start = datetime(2021, 6, 1).date()
+default_end = datetime(2021, 6, 30).date()
+
 date_range = st.sidebar.date_input(
     "Select Date Range",
-    [max_date - timedelta(days=90), max_date],
+    [default_start, default_end],
     min_value=min_date,
     max_value=max_date
 )
@@ -256,119 +261,50 @@ with tab3:
     monthly = df_month.pivot_table(values="new_cases", index="province", columns="month", aggfunc="sum", fill_value=0)
     fig_heat = px.imshow(monthly, title="Monthly New Cases by Province")
     st.plotly_chart(fig_heat, use_container_width=True)
-
 with tab4:
-    st.subheader("AI & Statistical Projections: Unified Model Comparison")
-    
-    # Polynomial Degree Selector
-    poly_degree = st.slider("Select Polynomial Degree", min_value=2, max_value=5, value=3, step=1, 
-                            help="Higher degrees capture more complex curves but may overfit")
-    
-    # Check for enough data
-    if len(df_filtered) > 15:
-        # Prepare Data for AI Models
-        pred_data = df_filtered[["date", "new_cases_7da"]].dropna()
-        pred_data = pred_data[pred_data["new_cases_7da"] > 0]  # Filter out zero values
-        
-        if len(pred_data) > 15:
-            pred_data["days"] = (pred_data["date"] - pred_data["date"].min()).dt.days
-            X = pred_data[["days"]]
-            y = pred_data["new_cases_7da"]
-            
-            # 1. Linear Regression 
-            lin = LinearRegression().fit(X, y)
-            
-            # 2. Random Forest 
-            rf = RandomForestRegressor(n_estimators=100, random_state=42).fit(X, y)
-            
-            # 3. Polynomial Regression (with user-selected degree)
-            poly = PolynomialFeatures(degree=poly_degree)
-            X_poly = poly.fit_transform(X)
-            poly_reg = LinearRegression().fit(X_poly, y)
-            
-            # Future Prediction Grid
-            future_days = 30
-            future_X = np.arange(X["days"].max() + 1, X["days"].max() + future_days + 1).reshape(-1, 1)
-            future_dates = [pred_data["date"].max() + timedelta(days=i) for i in range(1, future_days + 1)]
-            
-            # AI PREDICTIONS with .clip(min=0) to prevent negative cases
-            p_lin = np.maximum(0, lin.predict(future_X))
-            p_rf = np.maximum(0, rf.predict(future_X))
-            p_poly = np.maximum(0, poly_reg.predict(poly.transform(future_X)))
-            
-            # Statistical Growth Scenarios
-            pred_data_stats = df_filtered[["date", "new_cases"]].dropna()
-            current = pred_data_stats["new_cases"].iloc[-1]
-            rates = [-3, -1, 2, 5, 8]
-            
-            # COMBINED PLOTTING
-            fig_combined = go.Figure()
-            
-            # Historical Data
-            fig_combined.add_trace(go.Scatter(x=pred_data["date"], y=y, 
-                                             name='Historical (7-Day Avg)', 
-                                             line=dict(color='#1f2937', width=3),
-                                             mode='lines'))
-            
-            # AI Models
-            fig_combined.add_trace(go.Scatter(x=future_dates, y=p_lin, 
-                                             name='AI: Linear Regression', 
-                                             line=dict(dash='dash', color='#dc2626', width=2)))
-            fig_combined.add_trace(go.Scatter(x=future_dates, y=p_rf, 
-                                             name='AI: Random Forest', 
-                                             line=dict(dash='dot', color='#ea580c', width=2)))
-            fig_combined.add_trace(go.Scatter(x=future_dates, y=p_poly, 
-                                             name=f'AI: Polynomial (Degree {poly_degree})', 
-                                             line=dict(width=4, color='#10B981')))
-            
-            # Statistical Growth Scenarios
-            colors_stats = ['#06b6d4', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6']
-            for r, color in zip(rates, colors_stats):
-                proj = [max(0, current * (1 + r/100)**d) for d in range(1, future_days + 1)]
-                fig_combined.add_trace(go.Scatter(x=future_dates, y=proj, 
-                                                 mode='lines', 
-                                                 name=f'Stats: {r:+.0f}% Growth', 
-                                                 line=dict(dash='dashdot', color=color, width=1.5),
-                                                 opacity=0.7))
-            
-            # Layout
-            fig_combined.update_layout(
-                title="30-Day Comprehensive Forecast: AI Models + Statistical Scenarios", 
-                height=700,
-                xaxis_title="Date",
-                yaxis_title="Daily New Cases",
-                paper_bgcolor='rgba(0,0,0,0)', 
-                plot_bgcolor='rgba(0,0,0,0)',
-                legend=dict(
-                    orientation="v",
-                    yanchor="top",
-                    y=0.99,
-                    xanchor="left",
-                    x=0.01,
-                    bgcolor="rgba(255,255,255,0.8)"
-                ),
-                hovermode='x unified'
-            )
-            
-            st.plotly_chart(fig_combined, use_container_width=True)
-            
-            # Legend explanation
-            st.caption("🟢 **Green Bold Line**: AI Polynomial Regression - Best captures epidemic wave patterns")
-            st.caption("🔴 **Red/Orange Dashed**: AI Linear & Random Forest - Baseline ML models")
-            st.caption("🔵 **Blue/Purple Dash-Dot**: Statistical growth scenarios showing ±% daily change trajectories")
-            
-        else:
-            st.info("Insufficient non-zero data for AI modeling.")
+    st.subheader("AI Projections")
+    if len(df_filtered) > 10:
+        pred_data = df_filtered[["date", "new_cases"]].dropna()
+        pred_data["days"] = (pred_data["date"] - pred_data["date"].min()).dt.days
+
+        lin = LinearRegression().fit(pred_data[["days"]], pred_data["new_cases"])
+        rf = RandomForestRegressor(n_estimators=100, random_state=42).fit(pred_data[["days"]], pred_data["new_cases"])
+        poly = PolynomialFeatures(degree=2)  # Fixed to degree 2
+        X_poly = poly.fit_transform(pred_data[["days"]])
+        poly_reg = LinearRegression().fit(X_poly, pred_data["new_cases"])
+
+        future_days = np.arange(pred_data["days"].max() + 1, pred_data["days"].max() + 31).reshape(-1, 1)
+        future_dates = [pred_data["date"].max() + timedelta(days=i) for i in range(1, 31)]
+
+        # Clip predictions to >= 0
+        lin_pred = np.maximum(0, lin.predict(future_days))
+        rf_pred = np.maximum(0, rf.predict(future_days))
+        poly_pred = np.maximum(0, poly_reg.predict(poly.transform(future_days)))
+
+        fig_ai = go.Figure()
+        fig_ai.add_trace(go.Scatter(x=pred_data["date"], y=pred_data["new_cases"], mode='lines', name='Historical'))
+        fig_ai.add_trace(go.Scatter(x=future_dates, y=lin_pred, mode='lines', name='Linear', line=dict(dash='dash')))
+        fig_ai.add_trace(go.Scatter(x=future_dates, y=rf_pred, mode='lines', name='Random Forest', line=dict(dash='dot')))
+        fig_ai.add_trace(go.Scatter(x=future_dates, y=poly_pred, mode='lines', name='Polynomial (Degree 2)', line=dict(width=4)))
+
+        rates = [-3, -1, 2, 5, 8]
+        current = pred_data["new_cases"].iloc[-1]
+        for r in rates:
+            proj = [max(0, current * (1 + r/100)**d) for d in range(1, 31)]  # Clip growth scenarios too
+            fig_ai.add_trace(go.Scatter(x=future_dates, y=proj, mode='lines', name=f'{r}% Growth'))
+
+        fig_ai.update_layout(title="30-Day Projections (AI Models + Scenarios)", height=600, template="plotly_white")
+        st.plotly_chart(fig_ai, use_container_width=True)
     else:
-        st.info("Insufficient data for AI modeling.")
+        st.info("Not enough data for projections.")
 
     st.subheader("Scenario Calculator")
     base_active = active_cases if active_cases > 0 else 1000
     current_active = st.number_input("Current Active Cases", value=base_active)
-    r0 = st.slider("R0 (Reproduction Number)", 0.5, 4.0, 1.1, 0.05)
+    r0 = st.slider("R0", 0.5, 4.0, 1.1, 0.05)
     reduction = st.slider("Intervention Reduction (%)", 0, 60, 20)
     start_day = st.slider("Intervention Start Day", 0, 60, 14)
-    days = st.slider("Days to Simulate", 30, 180, 90)
+    days = st.slider("Days", 30, 180, 90)
 
     proj = []
     cur = current_active
@@ -378,8 +314,6 @@ with tab4:
         proj.append(cur)
 
     fig_scen = px.line(x=list(range(1, days + 1)), y=proj, title=f"R0 = {r0} → {r0*(1-reduction/100):.2f} after Day {start_day}")
-    fig_scen.update_xaxes(title="Days")
-    fig_scen.update_yaxes(title="Active Cases")
     st.plotly_chart(fig_scen, use_container_width=True)
     st.write(f"**Projected in {days} days:** {int(proj[-1]):,}")
 
